@@ -1,0 +1,12 @@
+{
+  "currency": "UZS",
+  "note": "grams_per_portion and price_per_kg are estimates: replace them with the kitchen's real numbers. price_per_kg = what one kg of the cooked dish costs the kitchen to make.",
+  "dishes": [
+    { "name": "plov",   "grams_per_portion": 350, "price_per_kg": 60000 },
+    { "name": "shurpa", "grams_per_portion": 400, "price_per_kg": 35000 },
+    { "name": "bread",  "grams_per_portion": 100, "price_per_kg": 15000 },
+    { "name": "salad",  "grams_per_portion": 150, "price_per_kg": 30000 },
+    { "name": "lagman", "grams_per_portion": 400, "price_per_kg": 45000 },
+    { "name": "manti",  "grams_per_portion": 250, "price_per_kg": 55000 }
+  ]
+}

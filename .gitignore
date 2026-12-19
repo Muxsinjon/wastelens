@@ -1,0 +1,5 @@
+gemini_key.txt
+.env
+__pycache__/
+# Photos stay on the laptop: kitchen photos need the kitchen's permission before going public.
+data/photos/
