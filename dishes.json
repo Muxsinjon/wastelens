@@ -7,6 +7,7 @@
     { "name": "bread",  "grams_per_portion": 100, "price_per_kg": 15000 },
     { "name": "salad",  "grams_per_portion": 150, "price_per_kg": 30000 },
     { "name": "lagman", "grams_per_portion": 400, "price_per_kg": 45000 },
-    { "name": "manti",  "grams_per_portion": 250, "price_per_kg": 55000 }
+    { "name": "manti",  "grams_per_portion": 250, "price_per_kg": 55000 },
+    { "name": "rice",   "grams_per_portion": 200, "price_per_kg": 20000 }
   ]
 }

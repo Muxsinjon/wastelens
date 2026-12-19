@@ -55,7 +55,8 @@ wastelens/
 { "currency": "UZS",
   "dishes": [ { "name": "plov", "grams_per_portion": 350, "price_per_kg": 60000 }, ... ] }
 ```
-Dishes now: plov, shurpa, bread, salad, lagman, manti. The numbers are estimates.
+Dishes now: plov, shurpa, bread, salad, lagman, manti, rice (plain, as a side). The numbers are
+estimates. Always read the list from the file; dishes will be added.
 
 **`data/waste_log.csv`**, UTF-8, header row, appended one row per throw:
 

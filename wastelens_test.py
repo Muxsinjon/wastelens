@@ -4,7 +4,8 @@ Each throw (press SPACE): compare BEFORE and AFTER photos of the container, ask 
 which dish is new and what the scale display says, then throw weight = new reading - previous.
 
 Keys in the camera window:
-  SPACE  record a throw (the first press only sets the starting photo and reading)
+  SPACE  record a throw (the first press only sets the starting photo and reading;
+         with --auto it also happens by itself when motion in the food box stops)
   B      set a new starting point (after the bin was emptied or the scale re-zeroed)
   R      redraw the two boxes (food, scale display)
   Q/Esc  quit
@@ -38,6 +39,8 @@ DEFAULT_DISHES = "plov,shurpa,bread,salad,lagman,manti"
 EXTRA = ["plate waste (mixed)", "prep scraps", "unsure"]
 MIN_CONFIDENCE = 0.6
 DISPLAY_ZOOM = 3
+MOTION_LEVEL = 6.0    # --auto: mean grey-level change in the food box that counts as motion
+STILL_SECONDS = 2.5   # --auto: how long it must stay still before capturing
 SCALE_UNIT = "g"  # what the scale shows: "g" = whole grams, "kg" = kilograms with a decimal point
 
 
@@ -239,7 +242,9 @@ def main():
     ap.add_argument("--scale-only", action="store_true",
                     help="test mode: SPACE reads only the scale display (log: data/scale_test.csv)")
     ap.add_argument("--model",default=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
-    ap.add_argument("--scale-unit", choices=["g", "kg"], default="g",
+    ap.add_argument("--auto", action="store_true",
+                    help="hands-free: capture when motion in the food box stops (SPACE still works)")
+    ap.add_argument("--scale-unit",choices=["g", "kg"], default="g",
                     help="what the scale display shows (default g, whole grams)")
     args = ap.parse_args()
     global SCALE_UNIT
@@ -278,6 +283,7 @@ def main():
     status = ("Scale test: press SPACE to read the display" if args.scale_only
               else "Press SPACE to set the starting point")
     total = {}
+    prev_gray, moving, last_motion = None, False, 0.0  # --auto: motion in the food box
 
     win = "WasteLens (SPACE throw, B new start, R boxes, Q quit)"
     while True:
@@ -291,8 +297,24 @@ def main():
             cv2.rectangle(view, (x, y), (x + w, y + h), color, 2)
             cv2.putText(view, key, (x, y - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
         cv2.putText(view, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+        if args.auto:
+            cv2.putText(view, "AUTO: motion, waiting to settle" if moving else "AUTO",
+                        (10, view.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                        (0, 200, 255) if moving else (0, 200, 0), 2)
         cv2.imshow(win, view)
         key = cv2.waitKey(30) & 0xFF
+
+        if args.auto:
+            # Something moved in the food box, then all is still for STILL_SECONDS
+            # (the scale has settled too): capture as if SPACE was pressed.
+            g = cv2.GaussianBlur(cv2.cvtColor(crop(frame, boxes["food"]), cv2.COLOR_BGR2GRAY), (21, 21), 0)
+            if prev_gray is not None and prev_gray.shape == g.shape:
+                if cv2.absdiff(g, prev_gray).mean() > MOTION_LEVEL:
+                    moving, last_motion = True, time.time()
+                elif moving and time.time() - last_motion > STILL_SECONDS:
+                    moving = False
+                    key = ord(" ")
+            prev_gray = g
 
         if key in (ord("q"), 27):
             break
@@ -305,6 +327,7 @@ def main():
             continue
         if key != ord(" "):
             continue
+        prev_gray, moving = None, False  # the Gemini call takes seconds; start motion fresh after it
 
         food = crop(frame, boxes["food"])
         disp = crop(frame, boxes["display"])
