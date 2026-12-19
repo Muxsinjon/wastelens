@@ -3,3 +3,7 @@ gemini_key.txt
 __pycache__/
 # Photos stay on the laptop: kitchen photos need the kitchen's permission before going public.
 data/photos/
+# Operational records remain on the kitchen computer.
+data/*.csv
+data/.sample-log.sha256
+data/*.lock

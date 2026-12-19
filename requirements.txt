@@ -1,3 +1,8 @@
 opencv-python<5
 google-genai
 pygrabber
+streamlit>=1.45,<2
+pandas>=2.2,<4
+altair>=5,<7
+Pillow>=10
+filelock>=3
