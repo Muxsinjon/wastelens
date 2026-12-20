@@ -7,3 +7,6 @@ data/photos/
 data/*.csv
 data/.sample-log.sha256
 data/*.lock
+data/live/
+data/demo/
+.env.*

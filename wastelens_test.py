@@ -21,19 +21,30 @@ import csv
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
+from uuid import uuid4
 import time
 from datetime import datetime
 from pathlib import Path
 
 import cv2
+from filelock import FileLock
 
 HERE = Path(__file__).resolve().parent
-BOXES_FILE = HERE / "wastelens_boxes.json"
-DISHES_FILE = HERE / "dishes.json"
-DATA = HERE / "data"
-LOG_FILE = DATA / "waste_log.csv"
-PHOTO_DIR = DATA / "photos"
+WASTE_FIELDS = ("id", "time", "dish", "grams", "reading_g", "prev_reading_g", "ai_dish",
+                "ai_reading_g", "confidence", "source", "display_text", "photo")
+
+
+def dataset_dir(root):
+    name = os.environ.get("WASTELENS_DATASET", "live")
+    if name not in ("live", "demo"):
+        raise ValueError("WASTELENS_DATASET must be live or demo")
+    directory = root / "data" / name
+    (directory / "photos").mkdir(parents=True, exist_ok=True)
+    return directory
+
 
 DEFAULT_DISHES = "plov,shurpa,bread,salad,lagman,manti"
 EXTRA = ["plate waste (mixed)", "prep scraps", "unsure"]
@@ -114,7 +125,7 @@ def open_camera(index):
 
 # ---------- boxes ----------
 
-def draw_boxes(frame):
+def draw_boxes(frame, path):
     boxes = {}
     for key, title in (("food", "Draw the FOOD box, then ENTER"),
                        ("display", "Draw the SCALE DISPLAY box, then ENTER")):
@@ -123,7 +134,7 @@ def draw_boxes(frame):
         if w == 0 or h == 0:
             sys.exit("No box drawn.")
         boxes[key] = [int(x), int(y), int(w), int(h)]
-    BOXES_FILE.write_text(json.dumps(boxes, indent=2))
+    path.write_text(json.dumps(boxes, indent=2))
     return boxes
 
 
@@ -223,13 +234,28 @@ def type_reading():
 
 # ---------- log ----------
 
-def log_throw(row, path=LOG_FILE):
-    new = not path.exists()
-    with path.open("a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(row))
-        if new:
-            w.writeheader()
-        w.writerow(row)
+def log_throw(row, path):
+    fields = WASTE_FIELDS if path.name == "waste_log.csv" else tuple(row)
+    if set(row) != set(fields):
+        raise ValueError("Unexpected CSV columns")
+    with FileLock(str(path) + ".lock", timeout=5):
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            staged = Path(tmp.name)
+        try:
+            existing = path.exists() and path.stat().st_size > 0
+            if existing:
+                with path.open(encoding="utf-8", newline="") as src:
+                    if next(csv.reader(src), []) != list(fields):
+                        raise ValueError(f"Unexpected header in {path.name}")
+                shutil.copyfile(path, staged)
+            with staged.open("a", newline="", encoding="utf-8") as out:
+                writer = csv.DictWriter(out, fieldnames=fields)
+                if not existing:
+                    writer.writeheader()
+                writer.writerow(row)
+            os.replace(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
 
 
 # ---------- main ----------
@@ -240,7 +266,7 @@ def main():
     ap.add_argument("--list-cameras", action="store_true")
     ap.add_argument("--dishes", help="today's dishes, comma separated (default: dishes.json)")
     ap.add_argument("--scale-only", action="store_true",
-                    help="test mode: SPACE reads only the scale display (log: data/scale_test.csv)")
+                    help="test mode: SPACE reads only the scale display (log in the selected dataset)")
     ap.add_argument("--model",default=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     ap.add_argument("--auto", action="store_true",
                     help="hands-free: capture when motion in the food box stops (SPACE still works)")
@@ -263,20 +289,26 @@ def main():
         sys.exit("Orbbec RGB camera not found. Run with --list-cameras, then --camera N.")
     print(f"Using camera {index}: {names[index] if index < len(names) else '?'}")
 
+    data = dataset_dir(HERE)
+    photo_dir = data / "photos"
+    menu = data / "menu.json"
+    if not menu.exists():
+        menu = HERE / "dishes.json"
+    boxes_file = data / "wastelens_boxes.json"
+    previous_boxes = boxes_file if boxes_file.exists() else HERE / "wastelens_boxes.json"
     if args.dishes:
         dishes = [d.strip() for d in args.dishes.split(",") if d.strip()]
-    elif DISHES_FILE.exists():
-        dishes = [d["name"] for d in json.loads(DISHES_FILE.read_text(encoding="utf-8"))["dishes"]]
+    elif menu.exists():
+        dishes = [d["name"] for d in json.loads(menu.read_text(encoding="utf-8"))["dishes"]]
     else:
         dishes = DEFAULT_DISHES.split(",")
     categories = dishes + EXTRA
     print("Dishes:", ", ".join(categories))
     client = make_client()
     cap = open_camera(index)
-    PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
     ok, frame = cap.read()
-    boxes = json.loads(BOXES_FILE.read_text()) if BOXES_FILE.exists() else draw_boxes(frame)
+    boxes = json.loads(previous_boxes.read_text()) if previous_boxes.exists() else draw_boxes(frame, boxes_file)
 
     before = None          # container photo at the starting point / after the last throw
     prev_reading = None    # scale reading at that moment, grams
@@ -319,7 +351,7 @@ def main():
         if key in (ord("q"), 27):
             break
         if key == ord("r"):
-            boxes = draw_boxes(frame)
+            boxes = draw_boxes(frame, boxes_file)
             continue
         if key == ord("b"):
             before, prev_reading = None, None
@@ -346,13 +378,13 @@ def main():
                 status = "Gemini error, see terminal"
                 continue
             stamp = datetime.now()
-            crop_file = PHOTO_DIR / f"display_{stamp:%Y%m%d_%H%M%S}.jpg"
+            crop_file = photo_dir / f"display_{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}.jpg"
             cv2.imwrite(str(crop_file), disp)
             grams = reading_of(r)
             log_throw({"time": stamp.isoformat(timespec="seconds"),
                        "display_text": r.get("display_text", ""), "unit": r.get("unit", ""),
                        "reading_g": grams, "photo": crop_file.name},
-                      DATA / "scale_test.csv")
+                      data / "scale_test.csv")
             status = f"Display '{r.get('display_text')}' -> {grams:.0f} g" if grams is not None \
                 else f"Couldn't read the display ('{r.get('display_text')}')"
             print(f"{status}   ({time.time() - t0:.1f}s, crop saved as {crop_file.name})")
@@ -395,7 +427,7 @@ def main():
             continue
 
         stamp = datetime.now()
-        photo = PHOTO_DIR / f"{stamp:%Y%m%d_%H%M%S}.jpg"
+        photo = photo_dir / f"{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}.jpg"
         cv2.imwrite(str(photo), frame)
         log_throw({
             "id": photo.stem, "time": stamp.isoformat(timespec="seconds"), "dish": dish,
@@ -403,7 +435,7 @@ def main():
             "ai_dish": ai_dish, "ai_reading_g": "" if ai_reading is None else round(float(ai_reading)),
             "confidence": round(conf, 2), "source": source,
             "display_text": r.get("display_text", ""), "photo": photo.name,
-        })
+        }, data / "waste_log.csv")
         total[dish] = total.get(dish, 0) + grams
         before, prev_reading = food, reading
         status = f"{dish}: {grams:.0f} g  (today {dish}: {total[dish]:.0f} g)"
