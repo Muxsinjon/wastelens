@@ -310,14 +310,11 @@ class CaptureSession:
 
     def save(self, image, row, filename):
         photo = self.data / "photos" / row["photo"]
-        with photo.open("xb") as out:
-            try:
-                out.write(jpeg(image))
-            except Exception:
-                out.close()
-                photo.unlink(missing_ok=True)
-                raise
+        encoded = jpeg(image)
+        out = photo.open("xb")
         try:
+            with out:
+                out.write(encoded)
             log_throw(row, self.data / filename)
         except Exception:
             photo.unlink(missing_ok=True)
