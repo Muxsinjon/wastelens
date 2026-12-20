@@ -19,6 +19,7 @@ Setup (use the python.org Python, `py -3.13`: the Microsoft Store Python can't o
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ import sys
 import tempfile
 from uuid import uuid4
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -258,6 +260,107 @@ def log_throw(row, path):
             staged.unlink(missing_ok=True)
 
 
+class CaptureSession:
+    """Only the Gemini call runs off-thread. The preview loop owns all session state."""
+
+    def __init__(self, worker, data, client, model, categories, scale_only=False):
+        self.worker = worker
+        self.data = data
+        self.client = client
+        self.model = model
+        self.categories = categories
+        self.scale_only = scale_only
+        self.pending = None
+        self.before = None
+        self.previous = None
+        self.total = {}
+        self.status = "Ready: press SPACE to read display" if scale_only else "Ready: SPACE sets baseline"
+
+    def trigger(self, frame, boxes):
+        if self.pending is not None:
+            return
+        snapshot = frame.copy()
+        snapshot.setflags(write=False)
+        food = crop(snapshot, boxes["food"])
+        display = cv2.resize(crop(snapshot, boxes["display"]), None, fx=DISPLAY_ZOOM,
+                             fy=DISPLAY_ZOOM, interpolation=cv2.INTER_CUBIC)
+        display.setflags(write=False)
+        if self.scale_only:
+            future = self.worker.submit(read_display, self.client, self.model, display)
+        else:
+            before = food if self.before is None else self.before
+            future = self.worker.submit(ask_gemini, self.client, self.model, before, food,
+                                        display, self.categories)
+        self.pending = (future, snapshot, food, display, datetime.now())
+        self.status = "Analyzing"
+
+    def poll(self):
+        if self.pending is None or not self.pending[0].done():
+            return
+        future, frame, food, display, stamp = self.pending
+        try:
+            result = future.result()
+            self.finish(result, frame, food, display, stamp)
+        except Exception as exc:
+            self.status = "Error: see terminal, then retry with SPACE"
+            print(f"Capture failed: {exc}")
+        finally:
+            self.pending = None
+        print(self.status)
+
+    def save(self, image, row, filename):
+        photo = self.data / "photos" / row["photo"]
+        with photo.open("xb") as out:
+            try:
+                out.write(jpeg(image))
+            except Exception:
+                out.close()
+                photo.unlink(missing_ok=True)
+                raise
+        try:
+            log_throw(row, self.data / filename)
+        except Exception:
+            photo.unlink(missing_ok=True)
+            raise
+
+    def finish(self, result, frame, food, display, stamp):
+        ai_reading = reading_of(result)
+        stamp_text = stamp.isoformat(timespec="seconds")
+        event_id = f"{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}"
+        if self.scale_only:
+            self.save(display, {"time": stamp_text, "display_text": result.get("display_text", ""),
+                                "unit": result.get("unit", ""), "reading_g": ai_reading,
+                                "photo": f"display_{event_id}.jpg"}, "scale_test.csv")
+            self.status = f"Saved: display {ai_reading} g" if ai_reading is not None else "Saved: unreadable display"
+            return
+
+        reading = ai_reading if ai_reading is not None else type_reading()
+        if not math.isfinite(reading):
+            raise ValueError("Scale reading must be finite")
+        if self.previous is None or reading <= self.previous:
+            self.before, self.previous = food, reading
+            self.status = f"Ready: baseline {reading:.0f} g"
+            return
+
+        grams = reading - self.previous
+        ai_dish = result.get("dish", "unsure")
+        confidence = float(result.get("confidence") or 0)
+        dish, source = ai_dish, "ai"
+        if dish not in self.categories or dish == "unsure" or confidence < MIN_CONFIDENCE:
+            dish = pick_dish(self.categories, dish if dish in self.categories else "unsure")
+            source = "staff"
+        self.save(frame, {
+            "id": event_id, "time": stamp_text, "dish": dish,
+            "grams": round(grams), "reading_g": round(reading), "prev_reading_g": round(self.previous),
+            "ai_dish": ai_dish, "ai_reading_g": "" if ai_reading is None else round(ai_reading),
+            "confidence": round(confidence, 2), "source": source,
+            "display_text": result.get("display_text", ""), "photo": event_id + ".jpg",
+        }, "waste_log.csv")
+        self.before, self.previous = food, reading
+        self.total[dish] = self.total.get(dish, 0) + grams
+        self.status = f"Saved: {dish} {grams:.0f} g (session {self.total[dish]:.0f} g)"
+
+
 # ---------- main ----------
 
 def main():
@@ -290,7 +393,6 @@ def main():
     print(f"Using camera {index}: {names[index] if index < len(names) else '?'}")
 
     data = dataset_dir(HERE)
-    photo_dir = data / "photos"
     menu = data / "menu.json"
     if not menu.exists():
         menu = HERE / "dishes.json"
@@ -310,11 +412,8 @@ def main():
     ok, frame = cap.read()
     boxes = json.loads(previous_boxes.read_text()) if previous_boxes.exists() else draw_boxes(frame, boxes_file)
 
-    before = None          # container photo at the starting point / after the last throw
-    prev_reading = None    # scale reading at that moment, grams
-    status = ("Scale test: press SPACE to read the display" if args.scale_only
-              else "Press SPACE to set the starting point")
-    total = {}
+    worker = ThreadPoolExecutor(max_workers=1)
+    session = CaptureSession(worker, data, client, args.model, categories, args.scale_only)
     prev_gray, moving, last_motion = None, False, 0.0  # --auto: motion in the food box
 
     win = "WasteLens (SPACE throw, B new start, R boxes, Q quit)"
@@ -328,13 +427,19 @@ def main():
             x, y, w, h = boxes[key]
             cv2.rectangle(view, (x, y), (x + w, y + h), color, 2)
             cv2.putText(view, key, (x, y - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-        cv2.putText(view, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+        cv2.putText(view, session.status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
         if args.auto:
             cv2.putText(view, "AUTO: motion, waiting to settle" if moving else "AUTO",
                         (10, view.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         (0, 200, 255) if moving else (0, 200, 0), 2)
         cv2.imshow(win, view)
         key = cv2.waitKey(30) & 0xFF
+
+        if key in (ord("q"), 27):
+            break
+        if session.pending is not None:
+            session.poll()
+            continue
 
         if args.auto:
             # Something moved in the food box, then all is still for STILL_SECONDS
@@ -348,99 +453,20 @@ def main():
                     key = ord(" ")
             prev_gray = g
 
-        if key in (ord("q"), 27):
-            break
         if key == ord("r"):
             boxes = draw_boxes(frame, boxes_file)
-            continue
-        if key == ord("b"):
-            before, prev_reading = None, None
-            status = "New start: press SPACE to set it"
-            continue
-        if key != ord(" "):
-            continue
-        prev_gray, moving = None, False  # the Gemini call takes seconds; start motion fresh after it
-
-        food = crop(frame, boxes["food"])
-        disp = crop(frame, boxes["display"])
-        disp = cv2.resize(disp, None, fx=DISPLAY_ZOOM, fy=DISPLAY_ZOOM, interpolation=cv2.INTER_CUBIC)
-        status = "Asking Gemini..."
-        cv2.putText(view, status, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-        cv2.imshow(win, view)
-        cv2.waitKey(1)
-
-        if args.scale_only:
-            t0 = time.time()
+        elif key == ord("b"):
+            session.before, session.previous = None, None
+            session.status = "Ready: SPACE sets a new baseline"
+        elif key == ord(" "):
+            prev_gray, moving = None, False
             try:
-                r = read_display(client, args.model, disp)
-            except Exception as e:
-                print(f"Gemini error: {e}")
-                status = "Gemini error, see terminal"
-                continue
-            stamp = datetime.now()
-            crop_file = photo_dir / f"display_{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}.jpg"
-            cv2.imwrite(str(crop_file), disp)
-            grams = reading_of(r)
-            log_throw({"time": stamp.isoformat(timespec="seconds"),
-                       "display_text": r.get("display_text", ""), "unit": r.get("unit", ""),
-                       "reading_g": grams, "photo": crop_file.name},
-                      data / "scale_test.csv")
-            status = f"Display '{r.get('display_text')}' -> {grams:.0f} g" if grams is not None \
-                else f"Couldn't read the display ('{r.get('display_text')}')"
-            print(f"{status}   ({time.time() - t0:.1f}s, crop saved as {crop_file.name})")
-            continue
+                session.trigger(frame, boxes)
+            except Exception as exc:
+                print(f"Capture failed: {exc}")
+                session.status = "Error: check boxes and retry"
 
-        if before is None:
-            # Starting point: only the scale reading is needed.
-            try:
-                r = ask_gemini(client, args.model, food, food, disp, categories)
-                reading = reading_of(r)
-            except Exception as e:
-                print(f"Gemini error: {e}")
-                reading = None
-            prev_reading = float(reading) if reading is not None else type_reading()
-            before = food
-            status = f"Start set at {prev_reading:.0f} g. Throw food, then SPACE"
-            print(status)
-            continue
-
-        t0 = time.time()
-        try:
-            r = ask_gemini(client, args.model, before, food, disp, categories)
-        except Exception as e:
-            print(f"Gemini error: {e}")
-            r = {"dish": "unsure", "confidence": 0, "reading_g": None, "display_text": ""}
-        print(f"Gemini ({time.time() - t0:.1f}s): {r}")
-
-        ai_dish, ai_reading = r.get("dish", "unsure"), reading_of(r)
-        dish, conf, source = ai_dish, float(r.get("confidence") or 0), "ai"
-        if dish not in categories or dish == "unsure" or conf < MIN_CONFIDENCE:
-            dish, source = pick_dish(categories, dish if dish in categories else "unsure"), "staff"
-        reading = float(ai_reading) if ai_reading is not None else type_reading()
-
-        grams = reading - prev_reading
-        if grams <= 0:
-            print(f"Reading went from {prev_reading:.0f} to {reading:.0f} g: nothing added, "
-                  "or the bin was emptied. Not logged; this is the new start.")
-            before, prev_reading = food, reading
-            status = f"Not logged (weight {grams:+.0f} g). Start reset"
-            continue
-
-        stamp = datetime.now()
-        photo = photo_dir / f"{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}.jpg"
-        cv2.imwrite(str(photo), frame)
-        log_throw({
-            "id": photo.stem, "time": stamp.isoformat(timespec="seconds"), "dish": dish,
-            "grams": round(grams), "reading_g": round(reading), "prev_reading_g": round(prev_reading),
-            "ai_dish": ai_dish, "ai_reading_g": "" if ai_reading is None else round(float(ai_reading)),
-            "confidence": round(conf, 2), "source": source,
-            "display_text": r.get("display_text", ""), "photo": photo.name,
-        }, data / "waste_log.csv")
-        total[dish] = total.get(dish, 0) + grams
-        before, prev_reading = food, reading
-        status = f"{dish}: {grams:.0f} g  (today {dish}: {total[dish]:.0f} g)"
-        print(status)
-
+    worker.shutdown(wait=False, cancel_futures=True)
     cap.release()
     cv2.destroyAllWindows()
 
