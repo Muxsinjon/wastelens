@@ -1,65 +1,94 @@
-# WasteLens: write-up draft (Arbiter Hacks V1, Theme Track: Rethinking Waste)
+# WasteLens: Arbiter Hacks V1, Theme Track "Rethinking Waste"
 
-Draft. Fill the [brackets] after testing; keep claims to what we measured.
+## The problem
 
-## The waste problem
+Catering kitchens in Uzbekistan (school, university and factory canteens, wedding and event caterers) cook
+plov, shurpa, lagman, manti and salads in large batches every day. What isn't eaten is thrown away. Staff
+know food is wasted, but not **which dish**, **how much** or **what it cost**, so the next day's quantities are
+set by habit and the same dishes are overcooked again.
 
-Catering kitchens (canteens, school and factory kitchens, wedding and event caterers in Uzbekistan)
-cook large batches of plov, shurpa, lagman and other dishes every day, and much of what isn't eaten is
-thrown away. The kitchen usually knows that food is wasted, but not **which dish** and **how much**, so
-tomorrow's quantities are a guess and the same dishes are overcooked again and again.
+That waste matters three ways:
 
-**How we measure success:** kilograms of cooked food wasted per day, per dish, before and after the
-kitchen follows WasteLens's portion suggestions.
+- **Economic:** every portion in the bin was paid for in ingredients, gas and labour. A kitchen that doesn't
+  measure it can't see which dish is losing money.
+- **Environmental:** food sent to landfill wastes the water, land and energy used to grow and cook it, and
+  rotting food releases methane.
+- **Social:** food that is never cooked in excess doesn't need to be thrown away; cooking closer to real demand
+  is the simplest form of prevention.
 
-## What it does
+**How we measure success:** kilograms of cooked food wasted per day, per dish, before and after the kitchen
+follows WasteLens's suggestions.
 
-A camera looks at the kitchen's waste bin, which stands on an ordinary digital scale. Each time food is
-thrown away, WasteLens compares the bin before and after, recognises **which dish** was added, and
-reads **how many grams** it weighed from the scale's own display. A dashboard shows waste per dish in
-kilograms and in money, and suggests how many portions to cook next time: if 120 portions were cooked
-and about 24 came back, about 96 were eaten, so cook about 101 (96 + 5 %).
+## What WasteLens does
+
+A camera looks down at the kitchen's waste bin, which stands on an ordinary digital scale. When food is thrown
+away, WasteLens compares the bin before and after, identifies **which dish** was added and reads **how many
+grams** from the scale's own display. The dashboard then answers four questions within seconds:
+
+1. How much food was wasted today?
+2. What did it cost?
+3. Which dishes were responsible?
+4. What should we cook differently next time?
+
+The suggestion is transparent arithmetic, not a prediction model: if 120 portions of plov were cooked and 24
+portions' worth came back, about 96 were eaten, so cook about 101 next time (96 + 5 %, rounded up).
 
 ## How we built it
 
-- **Camera:** an Orbbec Gemini 335L, used as a 1280×800 colour camera over the bin.
-- **Scale:** any digital scale with a visible display. Instead of wiring a load cell, the camera reads
-  the display, so any kitchen can use the scale it already has. Weight of a throw = new reading −
-  previous reading.
-- **Recognition:** Google Gemini (gemini-3.5-flash-lite, about 2 s per throw) gets the before photo,
-  the after photo and a zoomed crop of the display, plus today's menu, and answers in JSON: the dish,
-  its confidence and the digits it sees. If it is unsure, staff pick the dish from a list, so a wrong
-  guess never goes into the data silently.
-- **Reading the display reliably:** seven-segment digits fool image models (a 6 looks like an 8, a
-  smudge looks like a decimal point), so the script tells Gemini the display's format and keeps only
-  the digits for a grams-only scale (62.1 → 621).
-- **Hands-free mode:** the script captures by itself when motion in the bin stops and the scale has
-  settled.
-- **Data:** one CSV row per throw (dish, grams, Gemini's own guess, confidence, who decided), read by a
-  Streamlit dashboard that also records cooked portions and lets a person check throws to measure
+- **Capture.** Python and OpenCV on a Windows laptop. Tested with an Orbbec Gemini 335L (as an RGB camera) and
+  a general 1280×720 webcam.
+- **Scale without wiring.** Instead of a load cell, the camera reads the display of the scale the kitchen
+  already owns. Weight of a throw = new reading − previous reading. Seven-segment digits are easy to misread
+  (a 6 for an 8, a smudge for a decimal point), so the prompt describes the display's format and the program
+  keeps only the digits for a grams-only scale.
+- **Recognition.** Google Gemini (`gemini-3.5-flash-lite`) receives the before photo, the after photo, a crop of
+  the display and the menu, and answers in JSON: dish, confidence, digits. When it is unsure, staff choose from
+  the menu, so a wrong guess doesn't enter the data silently.
+- **Hands-free mode.** Capture triggers itself when movement in the bin stops for 2.5 seconds.
+- **Data you can trust.** Physical measurements (`data/live/`) and synthetic demo data (`data/demo/`) are kept
+  in separate folders, labelled on every page, and never combined. The capture program appends events under a
+  file lock; the dashboard only reads them.
+- **Dashboard.** Streamlit. It opens on a short story page (the ideal case: world food-waste
+  figures from the UNEP Food Waste Index Report 2024, how it works, and a day's waste printed as a receipt), then
+  six working pages: Today, Cook less, Trends, Check throws, Accuracy and Menu. The demo menu uses well-known
+  international dishes with example USD costs. Costs
+  come from the kitchen's own menu (cost per kg); anything not on the menu is costed at the average and marked
+  as an estimate.
+- **Honest accuracy.** Accuracy is computed only from events a person has checked against the photo, with the
+  scale counted correct within 5 g or 2 %. Gemini's self-reported confidence is shown but never treated as
   accuracy.
+- **Tests.** 31 automated tests on synthetic data cover the calculations, every dashboard page, missing and
+  corrupt photos, and the separation of the two datasets.
 
-## Accuracy (measured)
+## What we measured
 
-| What | Result | Tested on |
-| --- | --- | --- |
-| Scale display read correctly | [x / n] | [n] readings, kitchen scale, whole grams |
-| Dish recognised correctly | [x / n] | [n] throws, [which foods] |
-| Time per throw | about [2] s | gemini-3.5-flash-lite |
+The prototype works end to end on real hardware. In our physical trial, a whole raw carrot weighing **115 g**
+was placed in the bin on an SF-400 scale under a 1280×720 webcam. Gemini read **115 g**, classified it as
+"prep scraps" (reported confidence 0.95) and answered in **6.5 seconds**; the event appeared in the dashboard.
+An earlier trial with the Orbbec camera logged 277 g of cooked rice as rice, matching the scale.
+
+These are single trials, not accuracy statistics. The Review and Accuracy pages exist so that a kitchen trial
+produces real figures: dish accuracy, scale accuracy and mean reading error over every reviewed event.
+
+The screenshots in this repository use synthetic demo data and are labelled as such.
+
+## Where this goes next
+
+The prototype is built and works. What we have **not** yet done is the field deployment that would measure
+impact:
+
+1. **A 2–4 week trial in one canteen:** record a baseline week, then follow the suggestions and compare kg
+   wasted per day.
+2. **A daily report to the chef** (for example on Telegram) with yesterday's costliest waste and tomorrow's
+   suggested portions.
+3. **A load cell option** for kitchens whose scale display the camera can't read.
+4. **An offline model** trained on reviewed photos, so no photo leaves the kitchen.
 
 ## Limitations
 
 - Mixed plate waste can't be split into dishes; it is logged as "plate waste (mixed)".
-- Liquids poured down the drain (soup broth) are never weighed.
-- Portion predictions need 2–4 weeks of data before they are trustworthy.
-- On Gemini's free tier, Google may use the photos to improve its products; a kitchen must agree to this,
-  or use the paid tier.
-- A deep bin hides the food at the bottom; a wide, shallow container works best.
-
-## What's next
-
-1. A daily Telegram report to the chef.
-2. A load cell instead of reading the display, for kitchens whose scales have no readable display.
-3. Our own offline model trained on the collected photos, running on a laptop GPU, so no photo leaves
-   the kitchen.
-4. A trial in one real kitchen for 2–4 weeks to measure kg wasted per day before and after.
+- Liquids poured down the drain are never weighed.
+- Suggestions need several recorded service days, and cooked portions entered for them.
+- Menu costs are estimates until the kitchen enters its own.
+- On Gemini's free tier, Google may use the photos to improve its products; a kitchen must agree to this or use
+  a paid tier. Photos are taken only with the kitchen's permission and kept private.

@@ -1,0 +1,26 @@
+[theme]
+base = "light"
+primaryColor = "#2C6A48"
+backgroundColor = "#EEF1EE"
+secondaryBackgroundColor = "#E2E8E3"
+textColor = "#1B2420"
+borderColor = "#D3DAD5"
+baseRadius = "10px"
+font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+headingFont = "Big Shoulders Display:https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800;900&display=swap"
+codeFont = "Courier Prime:https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&display=swap"
+
+[theme.sidebar]
+backgroundColor = "#1B2420"
+secondaryBackgroundColor = "#26322C"
+textColor = "#E8EEE9"
+borderColor = "#34413A"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true
