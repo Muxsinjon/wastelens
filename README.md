@@ -84,6 +84,7 @@ pages (the sidebar names in brackets):
 | Page | What it answers |
 | --- | --- |
 | Story (The story) | A short scroll that opens the dashboard: why kitchen waste matters (UNEP Food Waste Index Report 2024), how WasteLens works, and one day of the ideal kitchen printed as a receipt. Always uses the demo dataset. Stock videos are hot-linked from Pexels (free licence). |
+| Real (The real kitchen) | The real case: our own footage of leftovers in a canteen after lunch (`media/real/`, muted, played from the page), then every throw in `data/live/` with its photo, what Gemini read and the receipt. Always uses the live dataset. |
 | Overview (Today) | How much was wasted on a date, what it cost, which dishes, and the one change worth making next. Turn on "Auto-refresh every 5 s" during a service. |
 | Preparation (Cook less) | Enter portions cooked; see estimated eaten and suggested portions per dish. |
 | Analytics (Trends) | Cost ranking, daily trend, time of day, lunch vs dinner, waste per cooked portion, compare two days. |

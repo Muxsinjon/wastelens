@@ -255,6 +255,133 @@ STORY_JS = """
 """
 
 
+REAL_CSS = """
+#wl-story .rhero {background: var(--ink); color: #EEF1EE; padding: clamp(50px, 8vh, 90px) 0 clamp(60px, 9vh, 100px);}
+#wl-story .rhero .grid {display: grid; grid-template-columns: 1.15fr .85fr; gap: clamp(30px, 6vw, 90px); align-items: center;}
+#wl-story .rhero .brand {display: block; margin-bottom: clamp(40px, 8vh, 80px);}
+#wl-story .rhero h1 {font-size: clamp(3.2rem, 7vw, 6.6rem); margin: 0 0 .35em; color: #fff; padding: 0;
+  font-family: 'Big Shoulders Display', 'Arial Narrow', sans-serif; font-weight: 800; line-height: .9;}
+#wl-story .rhero h1 span {display: block;}
+#wl-story .rhero h1 span + span {color: var(--yolk);}
+#wl-story .rhero p {font-size: clamp(1.1rem, 1.7vw, 1.35rem); line-height: 1.5; max-width: 28em; margin: 0 0 1em;
+  color: rgba(238,241,238,.88);}
+#wl-story .rhero .note {font-size: .85rem; color: rgba(238,241,238,.6);}
+#wl-story .phone {justify-self: center; width: min(100%, 330px); border: 10px solid #0B100D; border-radius: 34px;
+  overflow: hidden; background: #0B100D; transform: rotate(2.5deg); box-shadow: 0 30px 60px -25px rgba(0,0,0,.8);}
+#wl-story .phone video {display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover;}
+#wl-story .clipcap {font-size: .85rem; color: #5B6A62; margin-top: 10px;}
+#wl-story .left {background: var(--paper); padding: clamp(70px, 11vh, 120px) 0;}
+#wl-story .left h2, #wl-story .measured h2 {font-size: clamp(2.6rem, 5.4vw, 4.6rem); margin: 0 0 .3em;}
+#wl-story .left .lead {margin-bottom: 44px;}
+#wl-story .clips {display: grid; grid-template-columns: 1.75fr 1fr; gap: clamp(14px, 2vw, 26px);}
+#wl-story .clips video {display: block; width: 100%; height: clamp(300px, 34vw, 460px); object-fit: cover; border-radius: 18px;
+  background: #DDE3DE;}
+#wl-story .measured {background: var(--steel); padding: clamp(70px, 11vh, 120px) 0;}
+#wl-story .measured .grid {display: grid; grid-template-columns: 1.3fr 1fr; gap: clamp(30px, 5vw, 70px); align-items: start;}
+#wl-story .throws {display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px; margin-top: 34px;}
+#wl-story .throw {background: #fff; border-radius: 16px; overflow: hidden; border: 1px solid #D3DAD5;}
+#wl-story .throw img {display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #DDE3DE;}
+#wl-story .throw .t {padding: 14px 16px 16px;}
+#wl-story .throw b {display: block; font-family: 'Big Shoulders Display', sans-serif; font-weight: 800; font-size: 2rem;
+  line-height: 1;}
+#wl-story .throw small {display: block; color: #5B6A62; margin-top: 6px; line-height: 1.4;}
+#wl-story .honest {margin-top: 28px; font-size: .95rem; color: #4A5852; max-width: 34em; line-height: 1.5;}
+#wl-story .measured .printer {background: var(--ink); border-radius: 22px; padding: 24px 22px 30px;}
+#wl-story .empty {padding: 40px; border: 2px dashed #C3CCC6; border-radius: 16px; color: #5B6A62; margin-top: 30px;}
+@media (max-width: 860px) {
+  #wl-story .rhero .grid, #wl-story .measured .grid, #wl-story .clips {grid-template-columns: 1fr;}
+  #wl-story .phone {transform: none;}
+}
+"""
+
+
+@dataclass
+class RealThrow:
+    photo: str | None   # data URI, or None when the photo is missing
+    dish: str
+    grams: str
+    detail: str
+
+
+def real_html(clips: dict[str, str | None], throws: list[RealThrow], receipt: Receipt | None,
+              ideal_href: str, dashboard_href: str) -> str:
+    """The real case: our own canteen footage, then only what the prototype physically measured."""
+    def clip(key: str, label: str, cls: str = "") -> str:
+        src = clips.get(key)
+        return _video(src, label, cls) if src else f'<div class="empty">Video {esc(key)} is not in media/real/.</div>'
+
+    def card(t: RealThrow) -> str:
+        photo = f'<img src="{t.photo}" alt="{esc(t.dish)} in the bin">' if t.photo else ""
+        return (f'<div class="throw">{photo}<div class="t"><b>{icon(t.dish)} {esc(t.dish)}, {esc(t.grams)}</b>'
+                f'<small>{esc(t.detail)}</small></div></div>')
+
+    cards = "".join(card(t) for t in throws)
+    n = len(throws)
+    if n:
+        measured = (f'<p class="lead">{n} throw{"s" if n != 1 else ""} of real food, weighed on a real scale and named by '
+                    f'Gemini from a single photo.</p><div class="throws">{cards}</div>'
+                    '<p class="honest">These are bench tests, not a kitchen service yet. We will report accuracy only '
+                    'after at least 10 throws have been checked by a person.</p>')
+        printer = f'<div class="printer">{receipt_html(receipt)}</div>' if receipt else ""
+    else:
+        measured = ('<div class="empty">No physical measurements yet. Start capture with WASTELENS_DATASET=live '
+                    'and they will appear here.</div>')
+        printer = ""
+    return f"""<style>{STORY_CSS}{REAL_CSS}
+.block-container {{max-width: none !important; padding: 0 !important;}}
+.stMainBlockContainer .stVerticalBlock {{gap: 0 !important; row-gap: 0 !important;}}
+.stApp header.stAppHeader {{display: none;}}</style>
+<div id="wl-story">
+  <section class="rhero">
+    <div class="wrap grid">
+      <div>
+        <span class="brand">Waste<i>Lens</i></span>
+        <h1><span>17:00.</span><span>Lunch is over.</span></h1>
+        <p>This canteen cooked these dishes for lunch. Hours later they are still on the shelves, and nobody is going
+          to eat them.</p>
+        <div class="note">Filmed by our team in a working canteen, December 2026.</div>
+      </div>
+      <div class="phone">{clip("fridge", "Bowls of cold soup and salad left in a canteen display fridge")}</div>
+    </div>
+  </section>
+
+  <section class="left">
+    <div class="wrap">
+      <h2 class="display">Full trays. No numbers.</h2>
+      <p class="lead">The chef can see that food is left. Nobody can say how many kilograms of each dish, or what
+        they cost. That is the number WasteLens is built to collect.</p>
+      <div class="clips">
+        {clip("steam", "Leftover mash, rice, cutlets and sauce on a steam table")}
+        {clip("trays", "Close-up of half-full trays after lunch")}
+      </div>
+    </div>
+  </section>
+
+  <section class="measured">
+    <div class="wrap grid">
+      <div>
+        <h2 class="display">What our prototype has measured.</h2>
+        {measured}
+      </div>
+      {printer}
+    </div>
+  </section>
+
+  <section class="next">
+    <div class="wrap">
+      <h2 class="display">Next: one full service.</h2>
+      <p>Put the bin under the line for one lunch, record every throw, and compare the receipt with what the chef
+        thought was left.</p>
+      <a class="btn basil" href="{esc(dashboard_href)}" target="_self">Open the real dashboard</a>
+      <a class="btn" href="{esc(ideal_href)}" target="_self" style="color:var(--ink)">Back to the ideal case</a>
+      <div class="credits">Videos on this page: filmed by our team. Numbers on this page: physical measurements
+        from data/live/ only, never the demo data.</div>
+    </div>
+  </section>
+</div>
+<script>{STORY_JS}</script>"""
+
+
 def _video(src: str, label: str, cls: str = "") -> str:
     return (f'<video class="{cls}" src="{esc(src)}" autoplay muted loop playsinline preload="metadata" '
             f'aria-label="{esc(label)}"></video>')

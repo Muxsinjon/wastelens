@@ -7,9 +7,11 @@ the sidebar: "Ideal case" is the synthetic DEMO dataset, "Real case" the LIVE on
 statistics are never combined. Calculations live in dashboard_core.py; the story page and
 the bin receipt in dashboard_story.py.
 """
+import base64
 import html
 from datetime import date as Date
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -21,8 +23,8 @@ import dashboard_story as story
 TZ = timezone(timedelta(hours=5))
 INK, BASIL, BASIL_SOFT, TOMATO, TOMATO_SOFT, YOLK = "#1B2420", "#2C6A48", "#A8C9B4", "#E2502F", "#F2B3A2", "#F3C33C"
 MUTED, LINE, PAPER = "#5B6A62", "#D3DAD5", "#FFFDF7"
-PAGES = ["Story", "Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]
-PAGE_LABELS = {"Story": "The story", "Overview": "Today", "Preparation": "Cook less", "Analytics": "Trends",
+PAGES = ["Story", "Real", "Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]
+PAGE_LABELS = {"Story": "The story", "Real": "The real kitchen", "Overview": "Today", "Preparation": "Cook less", "Analytics": "Trends",
                "Review": "Check throws", "Accuracy": "Accuracy", "Menu": "Menu"}
 DATASET_LABELS = {"demo": "Ideal case", "live": "Real case"}
 
@@ -301,10 +303,55 @@ def page_story(_: core.Dataset) -> None:
         if rec:
             advice, note = recommendation_text(rec)
     st.html(story.story_html(receipt, advice, note, dashboard_href="?dataset=demo&page=Overview",
-                             real_href="?dataset=live&page=Overview"),
+                             real_href="?dataset=live&page=Real"),
             unsafe_allow_javascript=True)
     if ev.empty:
         demo.empty_message()
+
+
+REAL_CLIPS = {"fridge": "fridge.mp4", "steam": "steam-table.mp4", "trays": "trays.mp4"}
+
+
+@st.cache_data(show_spinner=False)
+def clip_uri(path: str, mtime: float) -> str:
+    return "data:video/mp4;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
+
+
+def real_clips() -> dict[str, str | None]:
+    folder = Path(__file__).resolve().parent / "media" / "real"
+    clips = {}
+    for key, name in REAL_CLIPS.items():
+        path = folder / name
+        clips[key] = clip_uri(str(path), path.stat().st_mtime) if path.is_file() else None
+    return clips
+
+
+def page_real(_: core.Dataset) -> None:
+    """The real case, told with our canteen footage and the LIVE dataset only (never the demo one)."""
+    live = Bundle(core.Dataset("live", core.data_root()))
+    ev = live.ev.sort_values("timestamp")
+    throws = []
+    for row in ev.itertuples():
+        image = core.thumbnail(core.photo_file(live.dataset, row.photo, row.id))
+        photo = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii") if image else None
+        parts = [f"{row.timestamp:%d %b, %H:%M}"]
+        ai_g = pd.to_numeric(getattr(row, "ai_reading_g", None), errors="coerce")
+        if pd.notna(ai_g):
+            parts.append(f"Gemini read {core.fmt_g(ai_g)} on the scale")
+        conf = pd.to_numeric(getattr(row, "confidence", None), errors="coerce")
+        if pd.notna(conf) and row.source != "staff":
+            parts.append(f"named it {row.ai_dish} ({conf:.0%} sure, its own guess)")
+        elif row.source == "staff":
+            parts.append("dish chosen by staff")
+        throws.append(story.RealThrow(photo, row.dish, core.fmt_g(row.grams), ", ".join(parts) + "."))
+    receipt = None
+    if len(ev):
+        dates = sorted(set(ev["date"]))
+        receipt = receipt_for(live, ev, dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}")
+    st.html(story.real_html(real_clips(), throws, receipt, ideal_href="?dataset=demo&page=Story",
+                            dashboard_href="?dataset=live&page=Overview"),
+            unsafe_allow_javascript=True)
+    live.show_problems()
 
 
 def recent_events(bundle: Bundle, day: pd.DataFrame, limit: int = 8) -> None:
@@ -707,5 +754,5 @@ if selected.legacy_log.exists():
     st.sidebar.caption("The old data/waste_log.csv mixes sample and real events, so it is not used. "
                        "Data is read only from data/live/ or data/demo/.")
 
-{"Story": page_story, "Overview": page_overview, "Preparation": page_preparation, "Analytics": page_analytics,
+{"Story": page_story, "Real": page_real, "Overview": page_overview, "Preparation": page_preparation, "Analytics": page_analytics,
  "Review": page_review, "Accuracy": page_accuracy, "Menu": page_menu}[page](selected)

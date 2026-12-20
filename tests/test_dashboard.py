@@ -85,11 +85,12 @@ class Fixture(unittest.TestCase):
 
 class Datasets(Fixture):
     def test_01_empty_live_dataset_renders_every_page(self):
-        for page in ["Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
+        for page in ["Story", "Real", "Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
             with self.subTest(page=page):
                 at = self.app(page)
                 self.assertFalse(at.exception, at.exception)
-                self.assertIn("Real case</b>physical measurements", self.text(at))
+                if page not in ("Story", "Real"):
+                    self.assertIn("Real case</b>physical measurements", self.text(at))
         self.assertIn("No waste events recorded in the LIVE dataset yet", self.text(self.app("Overview")))
 
     def test_02_demo_generation_writes_only_data_demo(self):
@@ -144,6 +145,19 @@ class Datasets(Fixture):
         page = "".join(str(h.proto.body) for h in at.get("html"))
         self.assertNotIn("0.115 kg", page)
         self.assertIn("No demo data yet", page)
+
+    def test_real_page_shows_only_live_measurements(self):
+        make_sample_data.main([])
+        at = self.app("Real", dataset="demo")
+        self.assertFalse(at.exception, at.exception)
+        page = "".join(str(h.proto.body) for h in at.get("html"))
+        self.assertIn("No physical measurements yet", page)
+        self.assertNotIn("IDEAL KITCHEN BIN", page)
+        self.write_log(self.live, [event("20261220_120001", "rice", 115, 115)])
+        at = self.app("Real", dataset="demo")
+        page = "".join(str(h.proto.body) for h in at.get("html"))
+        self.assertIn("rice, 115 g", page)
+        self.assertIn("1 throw of real food", page)
 
     def test_template_menu_is_international_and_in_dollars(self):
         menu = core.load_menu(self.live)
@@ -438,7 +452,7 @@ class Contract(Fixture):
     def test_dashboard_never_writes_the_capture_log(self):
         self.write_log(self.live, [event("20261220_120001", "rice", 115, 115)])
         before = self.live.log.read_bytes()
-        for page in ["Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
+        for page in ["Story", "Real", "Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
             self.app(page)
         core.save_cooked(self.live, TODAY, {"rice": 5})
         core.save_review(self.live, "20261220_120001", "rice", 115, datetime(2026, 12, 20))
@@ -452,11 +466,12 @@ class Contract(Fixture):
 
     def test_12_all_original_functions_render_on_demo_data(self):
         make_sample_data.main([])
-        for page in ["Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
+        for page in ["Story", "Real", "Overview", "Preparation", "Analytics", "Review", "Accuracy", "Menu"]:
             with self.subTest(page=page):
                 at = self.app(page, dataset="demo")
                 self.assertFalse(at.exception, at.exception)
-                self.assertIn("Ideal case</b>synthetic demonstration data", self.text(at))
+                if page not in ("Story", "Real"):
+                    self.assertIn("Ideal case</b>synthetic demonstration data", self.text(at))
         at = self.app("Accuracy", dataset="demo")
         self.assertIn("SYNTHETIC", self.text(at))
 
