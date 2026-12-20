@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+from filelock import FileLock
 
 import wastelens_test as capture
 
@@ -79,7 +80,10 @@ class CaptureTests(unittest.TestCase):
             self.assertIsNotNone(cv2.imread(str(self.session.data / "photos" / row["photo"])))
             self.assertEqual(row["ai_reading_g"], row["reading_g"])
             self.assertEqual(row["source"], "ai")
-        self.assertTrue((self.session.data / "waste_log.csv.lock").exists())
+        # The log is written under waste_log.csv.lock and the lock is released afterwards. The lock file
+        # itself is removed on release on Windows, so check that the lock is free, not that the file exists.
+        with FileLock(str(self.session.data / "waste_log.csv.lock"), timeout=0):
+            pass
 
     def test_failures_preserve_confirmed_baseline(self):
         self.measure(0)
