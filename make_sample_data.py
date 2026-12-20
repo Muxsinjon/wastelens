@@ -31,8 +31,10 @@ PROVENANCE = ".sample-provenance.json"
 TZ = timezone(timedelta(hours=5))
 DAYS = 7
 # Typical portions eaten per service day (synthetic). Unknown menu dishes get 50.
-DEMAND = {"plov": 110, "shurpa": 80, "bread": 140, "salad": 60, "lagman": 50, "manti": 70, "rice": 40}
-WEIGHT = {"plov": 6, "shurpa": 5, "bread": 3, "salad": 3, "lagman": 2, "manti": 2, "rice": 2}
+DEMAND = {"pasta": 95, "sushi": 45, "pizza": 70, "burger": 60, "curry": 55, "soup": 75, "salad": 60,
+          "rice": 40, "bread": 140, "plov": 80}
+WEIGHT = {"pasta": 5, "sushi": 2, "pizza": 4, "burger": 3, "curry": 3, "soup": 4, "salad": 3,
+          "rice": 2, "bread": 3, "plov": 3}
 
 
 def demo_dir() -> Path:

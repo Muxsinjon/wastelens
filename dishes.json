@@ -1,13 +1,16 @@
 {
-  "currency": "UZS",
-  "note": "grams_per_portion and price_per_kg are estimates: replace them with the kitchen's real numbers. price_per_kg = what one kg of the cooked dish costs the kitchen to make.",
+  "currency": "USD",
+  "note": "grams_per_portion and price_per_kg are estimates: replace them with the kitchen's real numbers. price_per_kg = what one kg of the cooked dish costs the kitchen to make, in the currency above.",
   "dishes": [
-    { "name": "plov",   "grams_per_portion": 350, "price_per_kg": 60000 },
-    { "name": "shurpa", "grams_per_portion": 400, "price_per_kg": 35000 },
-    { "name": "bread",  "grams_per_portion": 100, "price_per_kg": 15000 },
-    { "name": "salad",  "grams_per_portion": 150, "price_per_kg": 30000 },
-    { "name": "lagman", "grams_per_portion": 400, "price_per_kg": 45000 },
-    { "name": "manti",  "grams_per_portion": 250, "price_per_kg": 55000 },
-    { "name": "rice",   "grams_per_portion": 200, "price_per_kg": 20000 }
+    { "name": "pasta",  "grams_per_portion": 300, "price_per_kg": 6 },
+    { "name": "sushi",  "grams_per_portion": 220, "price_per_kg": 22 },
+    { "name": "pizza",  "grams_per_portion": 250, "price_per_kg": 9 },
+    { "name": "burger", "grams_per_portion": 250, "price_per_kg": 12 },
+    { "name": "curry",  "grams_per_portion": 350, "price_per_kg": 8 },
+    { "name": "soup",   "grams_per_portion": 350, "price_per_kg": 5 },
+    { "name": "salad",  "grams_per_portion": 150, "price_per_kg": 7 },
+    { "name": "rice",   "grams_per_portion": 200, "price_per_kg": 3 },
+    { "name": "bread",  "grams_per_portion": 100, "price_per_kg": 4 },
+    { "name": "plov",   "grams_per_portion": 350, "price_per_kg": 7 }
   ]
 }

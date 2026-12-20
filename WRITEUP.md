@@ -48,7 +48,10 @@ portions' worth came back, about 96 were eaten, so cook about 101 next time (96 
 - **Data you can trust.** Physical measurements (`data/live/`) and synthetic demo data (`data/demo/`) are kept
   in separate folders, labelled on every page, and never combined. The capture program appends events under a
   file lock; the dashboard only reads them.
-- **Dashboard.** Streamlit, with six pages: Overview, Preparation, Analytics, Review, Accuracy and Menu. Costs
+- **Dashboard.** Streamlit. It opens on a short story page (the ideal case: world food-waste
+  figures from the UNEP Food Waste Index Report 2024, how it works, and a day's waste printed as a receipt), then
+  six working pages: Today, Cook less, Trends, Check throws, Accuracy and Menu. The demo menu uses well-known
+  international dishes with example USD costs. Costs
   come from the kitchen's own menu (cost per kg); anything not on the menu is costed at the average and marked
   as an estimate.
 - **Honest accuracy.** Accuracy is computed only from events a person has checked against the photo, with the

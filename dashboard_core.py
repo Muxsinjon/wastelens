@@ -215,6 +215,11 @@ class Menu:
     def names(self) -> list[str]:
         return list(self.table.index)
 
+    @property
+    def currency(self) -> str:
+        value = str(self.document.get("currency") or "UZS").strip().upper()
+        return value if value.isalpha() and len(value) == 3 else "UZS"
+
 
 def validate_dishes(dishes: list[dict]) -> list[str]:
     problems, seen = [], set()
@@ -622,9 +627,22 @@ def fmt_kg(kg) -> str:
 
 
 def fmt_uzs(amount) -> str:
+    return fmt_money(amount, "UZS")
+
+
+CURRENCY_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
+
+
+def fmt_money(amount, currency: str = "UZS") -> str:
+    """$1,234 / $12.40 for currencies with a symbol; 1 234 UZS otherwise."""
     if amount is None or (isinstance(amount, float) and math.isnan(amount)):
         return "—"
-    return f"{amount:,.0f}".replace(",", " ") + " UZS"
+    symbol = CURRENCY_SYMBOLS.get(currency)
+    if symbol:
+        sign = "-" if amount < 0 else ""
+        value = abs(amount)
+        return f"{sign}{symbol}{value:,.2f}" if value < 100 else f"{sign}{symbol}{value:,.0f}"
+    return f"{amount:,.0f}".replace(",", " ") + f" {currency}"
 
 
 def fmt_g(grams) -> str:

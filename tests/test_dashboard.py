@@ -89,7 +89,7 @@ class Datasets(Fixture):
             with self.subTest(page=page):
                 at = self.app(page)
                 self.assertFalse(at.exception, at.exception)
-                self.assertIn("LIVE · PHYSICAL MEASUREMENTS", self.text(at))
+                self.assertIn("Real case</b>physical measurements", self.text(at))
         self.assertIn("No waste events recorded in the LIVE dataset yet", self.text(self.app("Overview")))
 
     def test_02_demo_generation_writes_only_data_demo(self):
@@ -126,6 +126,33 @@ class Datasets(Fixture):
         with self.assertRaises(SystemExit):
             make_sample_data.main(["--force"])
         self.assertEqual(self.demo.log.read_bytes(), measured)
+
+    def test_story_page_renders_with_and_without_demo_data(self):
+        at = self.app("Story")
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("make_sample_data.py", self.text(at))
+        make_sample_data.main([])
+        at = self.app("Story")
+        self.assertFalse(at.exception, at.exception)
+        page = "".join(str(h.proto.body) for h in at.get("html"))
+        self.assertIn("IDEAL KITCHEN BIN", page)
+        self.assertIn("Synthetic demo data", page)
+
+    def test_story_never_uses_live_data(self):
+        self.write_log(self.live, [event("20261220_120001", "rice", 115, 115)])
+        at = self.app("Story", dataset="live")
+        page = "".join(str(h.proto.body) for h in at.get("html"))
+        self.assertNotIn("0.115 kg", page)
+        self.assertIn("No demo data yet", page)
+
+    def test_template_menu_is_international_and_in_dollars(self):
+        menu = core.load_menu(self.live)
+        self.assertEqual(menu.currency, "USD")
+        for dish in ("pasta", "sushi", "pizza", "burger", "rice"):
+            self.assertIn(dish, menu.names)
+        self.assertEqual(core.fmt_money(3.4567, "USD"), "$3.46")
+        self.assertEqual(core.fmt_money(1234.4, "USD"), "$1,234")
+        self.assertEqual(core.fmt_money(3450, "UZS"), "3 450 UZS")
 
     def test_invalid_dataset_name_is_an_error(self):
         os.environ["WASTELENS_DATASET"] = "../other"
@@ -429,7 +456,7 @@ class Contract(Fixture):
             with self.subTest(page=page):
                 at = self.app(page, dataset="demo")
                 self.assertFalse(at.exception, at.exception)
-                self.assertIn("DEMO · SYNTHETIC DEMONSTRATION DATA", self.text(at))
+                self.assertIn("Ideal case</b>synthetic demonstration data", self.text(at))
         at = self.app("Accuracy", dataset="demo")
         self.assertIn("SYNTHETIC", self.text(at))
 

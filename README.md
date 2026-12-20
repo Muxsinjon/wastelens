@@ -10,7 +10,9 @@ suggests how many portions to cook next time.
 Built for Arbiter Hacks V1, Theme Track "Rethinking Waste". This is a prototype: see [Physical verification](#physical-verification)
 for what has actually been measured.
 
-![Overview page on synthetic demo data](docs/screenshots/01-overview.jpg)
+![The story page: the ideal case, on synthetic demo data](docs/screenshots/00-story-hero.jpg)
+
+![Today page on synthetic demo data](docs/screenshots/01-overview.jpg)
 
 ## Architecture
 
@@ -76,14 +78,16 @@ py -3.13 -m streamlit run dashboard.py
 ```
 
 The dashboard needs no camera or API key. It starts on the dataset named by `WASTELENS_DATASET` (default `live`),
-and the sidebar can switch between the two. Its pages:
+and the sidebar can switch between the two: "Ideal case" is the demo dataset, "Real case" is the live one. Its
+pages (the sidebar names in brackets):
 
 | Page | What it answers |
 | --- | --- |
-| Overview | How much was wasted on a date, what it cost, which dishes, and the one change worth making next. Turn on "Auto-refresh every 5 s" during a service. |
-| Preparation | Enter portions cooked; see estimated eaten and suggested portions per dish. |
-| Analytics | Cost ranking, daily trend, time of day, lunch vs dinner, waste per cooked portion, compare two days. |
-| Review | A person checks an event against its photo. Their values become the reference for accuracy. |
+| Story (The story) | A short scroll that opens the dashboard: why kitchen waste matters (UNEP Food Waste Index Report 2024), how WasteLens works, and one day of the ideal kitchen printed as a receipt. Always uses the demo dataset. Stock videos are hot-linked from Pexels (free licence). |
+| Overview (Today) | How much was wasted on a date, what it cost, which dishes, and the one change worth making next. Turn on "Auto-refresh every 5 s" during a service. |
+| Preparation (Cook less) | Enter portions cooked; see estimated eaten and suggested portions per dish. |
+| Analytics (Trends) | Cost ranking, daily trend, time of day, lunch vs dinner, waste per cooked portion, compare two days. |
+| Review (Check throws) | A person checks an event against its photo. Their values become the reference for accuracy. |
 | Accuracy | Dish accuracy, scale accuracy, mean reading error and a confusion matrix, from reviewed events only. |
 | Menu | Dish names, grams per portion and estimated cost per kg, saved per dataset. |
 
@@ -95,14 +99,16 @@ exceeds cooked is flagged and left out. Without cooked portions there is no sugg
 The saving shown is an estimate (cooked − suggested, at the menu cost), not a measured result.
 
 **Costs.** Dishes use the menu's estimated cost per kg. Plate waste, prep scraps, "unsure" and old dish names are
-costed at the menu's average price per kg and marked as estimates.
+costed at the menu's average price per kg and marked as estimates. The template menu (`dishes.json`) lists
+well-known international dishes with example costs in USD; its `currency` field sets how money is shown (UZS if
+missing). The prices are placeholders: set the kitchen's own on the Menu page.
 
 ## Datasets: live and demo
 
 | Dataset | Folder | Contents |
 | --- | --- | --- |
-| `live` | `data/live/` | Physical measurements only. Labelled **LIVE · PHYSICAL MEASUREMENTS**. |
-| `demo` | `data/demo/` | Synthetic data from `make_sample_data.py`. Labelled **DEMO · SYNTHETIC DEMONSTRATION DATA**. |
+| `live` | `data/live/` | Physical measurements only. Labelled **Real case: physical measurements**. |
+| `demo` | `data/demo/` | Synthetic data from `make_sample_data.py`. Labelled **Ideal case: synthetic demonstration data**. |
 
 Each folder holds `waste_log.csv`, `photos/`, `cooked.csv`, `review.csv` and an optional `menu.json` (otherwise
 the root `dishes.json` template is used). The two are never combined. The old mixed `data/waste_log.csv` is
