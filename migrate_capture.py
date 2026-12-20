@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import io
+import math
 import os
 import re
 import tempfile
@@ -74,6 +75,11 @@ def migrate(source, dest, verified, apply=False):
         if key not in old or key in blocked:
             raise ValueError(f"Unknown or generated event: {key}")
         row = old[key]
+        grams, before, after = (float(row[k]) for k in ("grams", "prev_reading_g", "reading_g"))
+        if not all(math.isfinite(n) for n in (grams, before, after)) or not (
+            grams > 0 and after > before >= 0 and abs(after - before - grams) <= 1
+        ):
+            raise ValueError(f"Invalid cumulative measurement: {key}")
         name = photo_name(row)
         path = regular_child(photos, name)
         if not path.is_file():

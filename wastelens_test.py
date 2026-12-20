@@ -86,7 +86,7 @@ def reading_of(r):
         value = float(digits.replace(".", "")) if unit == "g" else float(digits) * 1000
     else:
         value = r.get("reading_g")
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 10000:
+    if type(value) not in (int, float) or not -1e12 <= value <= 1e12:
         return None
     return round(value)
 
@@ -169,7 +169,10 @@ def crop(frame, box):
 
 
 def jpeg(img):
-    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+    ok, encoded = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise OSError("Could not encode capture photo")
+    return encoded.tobytes()
 
 
 # ---------- Gemini ----------
@@ -184,7 +187,8 @@ def make_client():
     from google import genai
     from google.genai import types
     # 30 s limit: a slow answer shows an error instead of freezing the camera window.
-    return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=30_000, retry_options=types.HttpRetryOptions(attempts=1)))
+    options = types.HttpOptions(timeout=30_000, retry_options=types.HttpRetryOptions(attempts=1))
+    return genai.Client(api_key=key, http_options=options)
 
 
 def ask_gemini(client, model, before, after, display, categories):
@@ -395,11 +399,13 @@ class CaptureSession:
         conf = r.get("confidence")
         self.conf = conf if type(conf) in (float, int) and math.isfinite(conf) and 0 <= conf <= 1 else None
         self.choice = self.ai_dish if self.ai_dish in self.categories else "unsure"
+        if self.reconcile and "plate waste (mixed)" in self.categories:
+            self.choice = "plate waste (mixed)"
         self.weight = "" if self.ai_reading is None else str(self.ai_reading)
         self.edited = False
         self.edit_weight = False
         classify = self.previous is not None and not self.scale_only
-        review = self.ai_reading is None or (classify and (
+        review = self.ai_reading is None or not 0 <= self.ai_reading <= 10000 or (classify and (
             self.always_review or self.reconcile or self.ai_reading < self.previous or
             self.choice == "unsure" or self.conf is None or self.conf < MIN_CONFIDENCE))
         if review:
@@ -440,7 +446,7 @@ class CaptureSession:
                 self.before, self.previous = snap.food, reading
                 self.confirmed_frame = snap.frame
                 self.last_saved = f"{self.choice} +{grams} g"
-        except (OSError, TimeoutError, ValueError):
+        except (OSError, ValueError, cv2.error):
             self.state, self.status = "storage", "ERROR - check disk / CSV access. T retry save / S skip"
             return
         self.reconcile = self.changed and not self.scale_only
@@ -564,7 +570,7 @@ def main():
         while True:
             ok, frame = cap.read()
             if not ok:
-                print("Lost the camera picture.")
+                print("Camera disconnected. Keep the bin still and reconcile outstanding weight before restarting.")
                 break
             if list(frame.shape[1::-1]) != boxes["size"]:
                 print("Camera resolution changed. Restart and verify calibration and scale baseline.")
@@ -577,6 +583,7 @@ def main():
             lines = [session.status, f"{data.name} | baseline {session.previous} g | last saved: {session.last_saved}",
                      f"Gemini: {session.duration:.1f}s" if session.duration is not None else "Gemini: waiting"]
             if session.state == "review":
+                lines.append(f"AI: {session.ai_dish or '?'} | scale: {session.ai_reading} g")
                 lines.extend([f"{session.choice} | {session.weight or '?'} g | C category, W type grams, ENTER accept, S skip",
                               str(session.result.get("what_i_see", ""))[:80]])
                 # Show the original evidence alongside the live preview.
@@ -599,11 +606,11 @@ def main():
                 session.control(key)
                 continue
             food = crop(frame, boxes["food"])
-            if args.auto and session.state == "ready" and session.previous is not None:
+            if args.auto and session.state == "ready" and (session.previous is not None or args.scale_only):
                 gray = cv2.resize(cv2.cvtColor(food, cv2.COLOR_BGR2GRAY), (64, 48))
                 moving = prev_gray is not None and cv2.absdiff(gray, prev_gray).mean() > args.motion
                 settled = motion.update(moving, time.monotonic(), args.settle)
-                if settled and key == 255 and cv2.absdiff(food, session.before).mean() > args.motion:
+                if settled and key == 255 and (args.scale_only or cv2.absdiff(food, session.before).mean() > args.motion):
                     key = ord(" ")
                 prev_gray = gray
             if key == ord("r"):
@@ -619,6 +626,8 @@ def main():
                 session.trigger(frame, boxes)
 
     finally:
+        if session.snapshot is not None or session.reconcile:
+            print(f"Unresolved capture. Last confirmed baseline: {session.previous} g. Check the log before restarting.")
         worker.shutdown(wait=False, cancel_futures=True)
         cap.release()
         cv2.destroyAllWindows()

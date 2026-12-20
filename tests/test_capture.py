@@ -20,6 +20,7 @@ class CaptureTests(unittest.TestCase):
         os.environ.pop("WASTELENS_DATASET", None)
         self.worker = self.enterContext(ThreadPoolExecutor(max_workers=1))
         self.ai = self.enterContext(patch.object(capture, "ask_gemini"))
+        self.real_read_display = capture.read_display
         self.display = self.enterContext(patch.object(capture, "read_display", return_value={"reading_g": 0}))
         self.session = self.new_session()
         self.frame = np.zeros((16, 20, 3), dtype=np.uint8)
@@ -211,3 +212,25 @@ class CaptureTests(unittest.TestCase):
         result = [motion.update(moving, instant, 2.5) for instant, moving in
                   [(0, False), (1, True), (2, False), (3, True), (5, False), (6, False), (7, False)]]
         self.assertEqual(result, [False, False, False, False, False, True, False])
+
+    def test_implausible_reading_requires_review_and_retains_prediction(self):
+        self.measure(0)
+        self.measure(20000)
+        self.assertEqual(self.session.state, "review")
+        self.session.control(13)
+        self.assertEqual(self.session.previous, 0)
+        for key in "w115":
+            self.session.control(ord(key))
+        self.session.control(13)
+        self.assertEqual(self.rows()[0]["ai_reading_g"], "20000")
+
+    def test_units_and_bad_json(self):
+        with patch.object(capture, "SCALE_UNIT", "kg"):
+            self.assertEqual(capture.reading_of({"unit": "kg", "display_text": "0,115"}), 115)
+            self.assertIsNone(capture.reading_of({"unit": "lb", "reading_g": 115}))
+        self.measure(0)
+        client = unittest.mock.Mock()
+        client.models.generate_content.return_value.text = "{"
+        with self.assertRaisesRegex(RuntimeError, "Invalid or empty"):
+            capture.request(self.real_read_display, client, "mock", self.frame)
+        self.assertEqual(client.models.generate_content.call_count, 1)
