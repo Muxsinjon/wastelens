@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import cv2
+import numpy as np
 from filelock import FileLock
 
 HERE = Path(__file__).resolve().parent
@@ -235,6 +236,13 @@ Answer with JSON only:
     return json.loads(resp.text)
 
 
+def scene_sample(roi):
+    """Average sensor noise spatially and remove a uniform exposure offset."""
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    small = cv2.resize(gray, (32, 24), interpolation=cv2.INTER_AREA).astype("float32")
+    return small - np.median(small)
+
+
 class Motion:
     """A motion burst produces one trigger after the settling interval."""
     def __init__(self):
@@ -329,6 +337,8 @@ class CaptureSession:
         self.snapshot = None
         self.result = None
         self.changed = False
+        self.verifying = False
+        self.weight_tolerance = 2
         self.reconcile = False
         self.always_review = False
         self.duration = None
@@ -345,8 +355,9 @@ class CaptureSession:
             self.status = "RECONCILE - settle scene, SPACE to review outstanding delta"
 
     def trigger(self, frame, boxes):
-        if self.state not in ("ready", "reconcile"):
+        if self.state not in ("ready", "reconcile", "verify_wait"):
             return
+        self.verifying = self.state == "verify_wait"
         image = frame.copy()
         image.setflags(write=False)
         food = crop(image, boxes["food"])
@@ -355,6 +366,7 @@ class CaptureSession:
         display.setflags(write=False)
         stamp = datetime.now(timezone(timedelta(hours=5))).replace(tzinfo=None)
         self.snapshot = Snapshot(image, food, display, stamp, f"{stamp:%Y%m%d_%H%M%S}_{uuid4().hex}")
+        self.reference = tuple(scene_sample(crop(image, boxes[k])) for k in ("food", "display"))
         self.changed = False
         self.result = None
         self.submit()
@@ -370,14 +382,23 @@ class CaptureSession:
         self.state, self.status = "analyzing", "ANALYZING - Please wait"
 
     def observe(self, frame, boxes, threshold):
-        if self.snapshot is None or self.changed or self.scale_only:
+        if self.snapshot is None or self.scale_only:
             return
-        for key in ("food", "display"):
-            now = crop(frame, boxes[key])
-            then = crop(self.snapshot.frame, boxes[key])
-            if cv2.absdiff(now, then).mean() > threshold:
-                self.changed = True
-                return
+        current = tuple(scene_sample(crop(frame, boxes[k])) for k in ("food", "display"))
+        self.changed = any(cv2.absdiff(a, b).mean() > threshold for a, b in zip(current, self.reference))
+
+    def verify_when_settled(self, frame, boxes, threshold, settle, now):
+        current = tuple(scene_sample(crop(frame, boxes[k])) for k in ("food", "display"))
+        if self.settle_reference is None or any(
+            cv2.absdiff(a, b).mean() > threshold for a, b in zip(current, self.settle_reference)
+        ):
+            self.settle_reference = current
+            self.still_since = now
+        elif now - self.still_since >= settle:
+            if any(cv2.absdiff(a, b).mean() > threshold for a, b in zip(current, self.reference)):
+                self.trigger(frame, boxes)
+            else:
+                self.ready()
 
     def poll(self):
         if self.pending is None or not self.pending.done():
@@ -405,6 +426,10 @@ class CaptureSession:
         self.edited = False
         self.edit_weight = False
         classify = self.previous is not None and not self.scale_only
+        if (classify and self.ai_reading is not None and 0 <= self.ai_reading <= 10000
+                and abs(self.ai_reading - self.previous) <= self.weight_tolerance):
+            self.commit_result()
+            return
         review = self.ai_reading is None or not 0 <= self.ai_reading <= 10000 or (classify and (
             self.always_review or self.reconcile or self.ai_reading < self.previous or
             self.choice == "unsure" or self.conf is None or self.conf < MIN_CONFIDENCE))
@@ -419,7 +444,7 @@ class CaptureSession:
             return
         reading = int(self.weight)
         snap = self.snapshot
-        if not self.scale_only and self.previous is not None and reading < self.previous:
+        if not self.scale_only and self.previous is not None and reading < self.previous - self.weight_tolerance:
             self.state, self.status = "review", "Scale decreased: W correct or B then Y to reset"
             return
         stamp = snap.stamp.isoformat(timespec="seconds")
@@ -434,7 +459,7 @@ class CaptureSession:
             elif self.previous is None:
                 self.before, self.previous = snap.food, reading
                 self.confirmed_frame = snap.frame
-            elif reading > self.previous:
+            elif reading > self.previous + self.weight_tolerance:
                 grams = reading - self.previous
                 self.save(snap.frame, {
                     "id": snap.event_id, "time": stamp, "dish": self.choice,
@@ -449,9 +474,15 @@ class CaptureSession:
         except (OSError, ValueError, cv2.error):
             self.state, self.status = "storage", "ERROR - check disk / CSV access. T retry save / S skip"
             return
-        self.reconcile = self.changed and not self.scale_only
+        self.reconcile = False
         self.snapshot = None
         self.ready()
+        if self.changed and not self.scale_only:
+            if self.verifying:
+                self.status = "READY - Further motion seen; SPACE to check settled scale"
+            else:
+                self.settle_reference = None
+                self.state, self.status = "verify_wait", "Verifying - wait for the scale to settle"
 
     def control(self, key):
         if self.state == "reset":
@@ -519,7 +550,11 @@ def main():
     ap.add_argument("--review-all", action="store_true", help="confirm every event before saving")
     ap.add_argument("--settle", type=float, default=STILL_SECONDS, help="seconds of stillness for auto")
     ap.add_argument("--motion", type=float, default=MOTION_LEVEL, help="mean pixel change threshold")
+    ap.add_argument("--weight-tolerance", type=int, default=2, metavar="GRAMS",
+                    help="ignore cumulative differences up to this many grams (default: 2)")
     args = ap.parse_args()
+    if args.weight_tolerance < 0:
+        ap.error("--weight-tolerance must be zero or greater")
     if not (0 < args.settle <= 60 and 0 < args.motion <= 255):
         ap.error("--settle must be in (0, 60] and --motion in (0, 255]")
     global SCALE_UNIT
@@ -562,6 +597,7 @@ def main():
     worker = ThreadPoolExecutor(max_workers=1)
     session = CaptureSession(worker, data, client, args.model, categories, args.scale_only)
     session.always_review = args.review_all
+    session.weight_tolerance = args.weight_tolerance
     motion = Motion()
     prev_gray = None
 
@@ -602,15 +638,18 @@ def main():
                 session.poll()
                 prev_gray = None
                 continue
-            if session.state not in ("ready", "reconcile") or key == ord("b"):
+            if session.state == "verify_wait" and key not in (ord("b"), ord(" ")):
+                session.verify_when_settled(frame, boxes, args.motion, args.settle, time.monotonic())
+                continue
+            if session.state not in ("ready", "reconcile", "verify_wait") or key == ord("b"):
                 session.control(key)
                 continue
             food = crop(frame, boxes["food"])
             if args.auto and session.state == "ready" and (session.previous is not None or args.scale_only):
-                gray = cv2.resize(cv2.cvtColor(food, cv2.COLOR_BGR2GRAY), (64, 48))
+                gray = scene_sample(food)
                 moving = prev_gray is not None and cv2.absdiff(gray, prev_gray).mean() > args.motion
                 settled = motion.update(moving, time.monotonic(), args.settle)
-                if settled and key == 255 and (args.scale_only or cv2.absdiff(food, session.before).mean() > args.motion):
+                if settled and key == 255 and (args.scale_only or cv2.absdiff(gray, scene_sample(session.before)).mean() > args.motion):
                     key = ord(" ")
                 prev_gray = gray
             if key == ord("r"):
